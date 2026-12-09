@@ -4,6 +4,7 @@ default:
 tests_controle:
   script:
     - bash tests/test-controle.sh
+    - bash tests/test-inscriptions.sh
 
 controle_sauvegardes:
   script:

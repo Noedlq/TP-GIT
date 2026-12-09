@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -u
 
-if [[ $# -ne 3 ]]; then
-    printf 'Usage : bash %s INVENTAIRE JOURNAL ENVIRONNEMENT\n' "$0" >&2
+if [[ $# -lt 3 || $# -gt 4 ]]; then
+    printf 'Usage : bash %s INVENTAIRE JOURNAL ENVIRONNEMENT [RESTAURATIONS]\n' "$0" >&2
     exit 2
 fi
 
@@ -14,7 +14,16 @@ if [[ ! -r "$inventaire" || ! -r "$journal" ]]; then
     exit 2
 fi
 
-awk -F '\t' -v environnement="$environnement" '
+fichiers=("$inventaire" "$journal")
+if [[ $# -eq 4 ]]; then
+    if [[ ! -r "$4" ]]; then
+        printf 'Journal des restaurations illisible.\n' >&2
+        exit 2
+    fi
+    fichiers+=("$4")
+fi
+
+awk -F '\t' -v environnement="$environnement" -v service_restaure=inscriptions '
     FILENAME == ARGV[1] {
         if ($0 != "" && !($0 in attendu)) {
             attendu[$0] = 1
@@ -23,10 +32,21 @@ awk -F '\t' -v environnement="$environnement" '
         next
     }
 
+    ARGC > 3 && FILENAME == ARGV[3] {
+        if ($2 == environnement && $3 == service_restaure) {
+            if (!($4 in heure_restauration) || $1 >= heure_restauration[$4]) {
+                heure_restauration[$4] = $1
+                statut_restauration[$4] = $5
+            }
+        }
+        next
+    }
+
     $3 in attendu && $2 == environnement {
         if (!($3 in heure) || $1 >= heure[$3]) {
             heure[$3] = $1
             statut[$3] = $4
+            identifiant[$3] = $5
         }
     }
 
@@ -46,8 +66,32 @@ awk -F '\t' -v environnement="$environnement" '
                 printf "%s : ABSENT\n", service
             }
         }
-        printf "%s : %d/%d sauvegardes OK (%s)\n",
-            succes == nombre ? "GO" : "STOP", succes, nombre, environnement
-        exit (succes == nombre ? 0 : 1)
+
+        restauration_ok = 1
+        suffixe = ""
+        if (service_restaure in attendu) {
+            id = identifiant[service_restaure]
+            if (!(service_restaure in statut)) {
+                etat = "ABSENTE"
+                detail = "aucune sauvegarde dans le journal"
+            } else if (ARGC <= 3) {
+                etat = "ABSENTE"
+                detail = "journal des restaurations non fourni"
+            } else if (!(id in statut_restauration)) {
+                etat = "ABSENTE"
+                detail = "aucune preuve pour " id
+            } else {
+                etat = statut_restauration[id]
+                detail = heure_restauration[id] ", " id
+            }
+            printf "restauration %s : %s (%s)\n", service_restaure, etat, detail
+            restauration_ok = (etat == "OK")
+            suffixe = ", restauration " etat
+        }
+
+        go = (succes == nombre && restauration_ok)
+        printf "%s : %d/%d sauvegardes OK%s (%s)\n",
+            go ? "GO" : "STOP", succes, nombre, suffixe, environnement
+        exit (go ? 0 : 1)
     }
-' "$inventaire" "$journal"
+' "${fichiers[@]}"
