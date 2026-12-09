@@ -14,6 +14,8 @@ if [[ ! -r "$inventaire" || ! -r "$journal" ]]; then
     exit 2
 fi
 
+source "$(dirname "$0")/rapport.sh"
+
 fichiers=("$inventaire" "$journal")
 if [[ $# -eq 4 ]]; then
     if [[ ! -r "$4" ]]; then
@@ -23,7 +25,7 @@ if [[ $# -eq 4 ]]; then
     fichiers+=("$4")
 fi
 
-awk -F '\t' -v environnement="$environnement" -v service_restaure=inscriptions '
+sortie=$(awk -F '\t' -v environnement="$environnement" -v service_restaure=inscriptions '
     FILENAME == ARGV[1] {
         if ($0 != "" && !($0 in attendu)) {
             attendu[$0] = 1
@@ -33,6 +35,9 @@ awk -F '\t' -v environnement="$environnement" -v service_restaure=inscriptions '
     }
 
     ARGC > 3 && FILENAME == ARGV[3] {
+        if ($2 != environnement && $3 == service_restaure) {
+            ignoree[$4] = $2 " " $5
+        }
         if ($2 == environnement && $3 == service_restaure) {
             if (!($4 in heure_restauration) || $1 >= heure_restauration[$4]) {
                 heure_restauration[$4] = $1
@@ -74,15 +79,23 @@ awk -F '\t' -v environnement="$environnement" -v service_restaure=inscriptions '
             if (!(service_restaure in statut)) {
                 etat = "ABSENTE"
                 detail = "aucune sauvegarde dans le journal"
+                id = "-"
+                raison = "aucune sauvegarde de " service_restaure
             } else if (ARGC <= 3) {
                 etat = "ABSENTE"
                 detail = "journal des restaurations non fourni"
+                raison = detail
             } else if (!(id in statut_restauration)) {
                 etat = "ABSENTE"
                 detail = "aucune preuve pour " id
+                raison = "aucun essai de restauration en " environnement
             } else {
                 etat = statut_restauration[id]
                 detail = heure_restauration[id] ", " id
+                raison = "restauration " etat " a " heure_restauration[id]
+            }
+            if (etat != "OK" && id in ignoree) {
+                raison = raison " ; ignoree : " ignoree[id]
             }
             printf "restauration %s : %s (%s)\n", service_restaure, etat, detail
             restauration_ok = (etat == "OK")
@@ -92,6 +105,24 @@ awk -F '\t' -v environnement="$environnement" -v service_restaure=inscriptions '
         go = (succes == nombre && restauration_ok)
         printf "%s : %d/%d sauvegardes OK%s (%s)\n",
             go ? "GO" : "STOP", succes, nombre, suffixe, environnement
+        if (service_restaure in attendu) {
+            if (restauration_ok && succes != nombre) {
+                raison = "sauvegardes incompletes : " succes "/" nombre " OK"
+            }
+            printf "@preuve\t%s\t%s\t%s\t%s\n",
+                go ? "GO" : "STOP", environnement, id, raison
+        }
         exit (go ? 0 : 1)
     }
-' "${fichiers[@]}"
+' "${fichiers[@]}")
+code=$?
+
+while IFS= read -r ligne; do
+    if [[ "$ligne" == @preuve$'\t'* ]]; then
+        IFS=$'\t' read -r _ verdict env_preuve id_preuve raison <<< "$ligne"
+        afficher_preuve "$verdict" "$env_preuve" "$id_preuve" "$raison"
+    elif [[ -n "$ligne" ]]; then
+        printf '%s\n' "$ligne"
+    fi
+done <<< "$sortie"
+exit "$code"
