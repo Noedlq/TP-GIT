@@ -36,4 +36,9 @@ verifier 'essai de restauration echoue -> STOP' \
     'STOP : 3/3 sauvegardes OK, restauration ECHEC (production)' \
     'restauration inscriptions : ECHEC (03:06, INS-20261209-001)'
 
+verifier 'preuve OK en recette seulement -> STOP en production' \
+    tests/fixtures/restaurations-recette.tsv 1 \
+    'STOP : 3/3 sauvegardes OK, restauration ECHEC (production)' \
+    'restauration inscriptions : ECHEC (03:06, INS-20261209-001)'
+
 exit $((echecs == 0 ? 0 : 1))
